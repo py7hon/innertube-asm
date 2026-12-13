@@ -15,8 +15,9 @@ libinnertube.so: $(SRC)
 	$(CC) -shared innertube.o -o libinnertube.so -l:libcurl.so.4
 	rm -f innertube.o
 
-test: $(TARGET)
+test: $(TARGET) libinnertube.so
 	python3 tests/test.py --bin ./$(TARGET)
+	python3 tests/test_ffi.py ./libinnertube.so
 
 bench: $(TARGET)
 	python3 tests/bench.py --bin ./$(TARGET)

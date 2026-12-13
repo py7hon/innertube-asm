@@ -262,6 +262,15 @@ it_puts:
 it_fwrite:
     LDG  x9, sink_active
     cbz  x9, .Lfwrite_libc
+    adrp x9, it_stdout          // capture console streams only
+    ldr  x9, [x9, :lo12:it_stdout]
+    cmp  x3, x9
+    b.eq .Lfwrite_sink
+    adrp x9, it_stderr
+    ldr  x9, [x9, :lo12:it_stderr]
+    cmp  x3, x9
+    b.ne .Lfwrite_libc          // files (visitor/version cache)
+.Lfwrite_sink:
     mul  x9, x1, x2             // total bytes
     stp  x29, x30, [sp, #-32]!
     mov  x29, sp
@@ -474,10 +483,8 @@ ffi_player:
     sxtw x0, w0
     cbnz x0, .Lfp_ret
     LDG  x0, resp_buf
-    mov  x1, #1
-    LDG  x2, resp_len
-    mov  x3, #0
-    bl   it_fwrite
+    LDG  x1, resp_len
+    bl   sink_append
     ADR  x0, empty_str
     bl   it_puts
     mov  x0, #0
@@ -599,6 +606,10 @@ it_call:
     b    .Lic_finish
 .Lic_ytm:
     // Build "--" + mode and reuse the CLI option table.
+    mov  x0, x19
+    bl   strlen
+    cmp  x0, #60                // "--" + mode must fit ffi_opt_buf[64]
+    b.hi .Lic_unknown
     ADR  x0, ffi_opt_buf
     ADR  x1, ffi_dashes
     bl   strcpy

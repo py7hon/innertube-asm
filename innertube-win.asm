@@ -5273,6 +5273,10 @@ it_call_sysv:
 
 .ytm_mode:
     ; build "--" + mode and reuse the CLI option table
+    mov rdi, r12
+    call w_strlen
+    cmp rax, 60                 ; "--" + mode must fit ffi_opt_buf[64]
+    ja .unknown
     lea rdi, [ffi_opt_buf]
     lea rsi, [ffi_dashes]
     call w_strcpy
@@ -5337,8 +5341,7 @@ it_call_sysv:
 
 .unknown:
     lea rdi, [ffi_msg_mode]
-    mov esi, 1
-    mov rdx, 21
+    mov esi, 21
     call sink_append
     mov eax, 2
     jmp .finish
@@ -5454,10 +5457,8 @@ ffi_player:
     test eax, eax
     jnz .ret
     mov rdi, [resp_buf]
-    mov esi, 1
-    mov rdx, [resp_len]
-    xor ecx, ecx
-    call it_fwrite
+    mov rsi, [resp_len]
+    call sink_append
     lea rdi, [empty_str]
     call it_puts
     xor eax, eax
@@ -5465,27 +5466,24 @@ ffi_player:
 .no_audio:
     lea rdi, [msg_no_audio]
     call w_strlen
-    mov rdx, rax
+    mov rsi, rax
     lea rdi, [msg_no_audio]
-    mov esi, 1
     call sink_append
     mov eax, 3
     EPILOGUE
 .no_video:
     lea rdi, [msg_no_video]
     call w_strlen
-    mov rdx, rax
+    mov rsi, rax
     lea rdi, [msg_no_video]
-    mov esi, 1
     call sink_append
     mov eax, 3
     EPILOGUE
 .bad_id:
     lea rdi, [msg_bad_id]
     call w_strlen
-    mov rdx, rax
+    mov rsi, rax
     lea rdi, [msg_bad_id]
-    mov esi, 1
     call sink_append
     mov eax, 2
     EPILOGUE
