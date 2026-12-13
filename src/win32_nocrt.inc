@@ -210,7 +210,25 @@ w_free:
 
 ; --- I/O primitives ---
 ; w_fwrite(rdi=ptr, rsi=size, rdx=nmemb, rcx=handle) -> rax bytes
+; While the it_call sink is active, stdout/stderr writes go to the sink
+; buffer instead of the console (file writes, e.g. visitor cache, pass
+; through: their handle is neither h_stdout nor h_stderr).
 w_fwrite:
+    cmp qword [sink_active], 0
+    je .console
+    cmp rcx, [h_stdout]
+    je .sink
+    cmp rcx, [h_stderr]
+    jne .console
+.sink:
+    mov rax, rsi
+    imul rax, rdx
+    push rax
+    mov rsi, rax
+    call sink_append
+    pop rax
+    ret
+.console:
     push rbp
     mov rbp, rsp
     sub rsp, 48
@@ -471,6 +489,15 @@ fmt_out:
     xor eax, eax
     EPILOGUE
 
+it_printf:
+    jmp w_printf
+it_fprintf:
+    jmp w_fprintf
+it_puts:
+    jmp w_puts
+it_fwrite:
+    jmp w_fwrite
+
 w_printf:
     ; rdi=fmt, rsi=a0, rdx=a1, rcx=a2, r8=a3, r9=a4 -> shift to fmt_out
     push r9                         ; becomes [rbp+16] inside fmt_out? No, call pushes retaddr!
@@ -589,20 +616,42 @@ ensure_winhttp:
     ret
 
 ; --- DLL entry & in-process C ABI exports ---
-global DllMain, it_pick_audio, it_pick_video
+global DllMain, it_pick_audio, it_pick_video, it_call
 DllMain:
     cmp edx, 1                      ; DLL_PROCESS_ATTACH
     jne .ok
     sub rsp, 40
     call GetProcessHeap
     mov [h_heap], rax
+    mov ecx, -10
+    call GetStdHandle
+    mov [h_stdin], rax
+    mov ecx, -11
+    call GetStdHandle
+    mov [h_stdout], rax
+    mov ecx, -12
+    call GetStdHandle
+    mov [h_stderr], rax
     add rsp, 40
 .ok:
     mov eax, 1
     ret
 
 ; int it_pick_audio(const char* json, uint64_t len, int mode, char* url_out, uint64_t cap)
+; Win64 callers expect rdi/rsi preserved; the SysV-style body clobbers them.
 it_pick_audio:
+    push rdi
+    push rsi
+    sub  rsp, 56
+    mov  rax, [rsp + 112]           ; 5th argument (cap)
+    mov  [rsp + 32], rax
+    call it_pick_audio_impl
+    add  rsp, 56
+    pop  rsi
+    pop  rdi
+    ret
+
+it_pick_audio_impl:
     PROLOGUE
     mov [resp_buf], rcx
     mov [resp_len], rdx
@@ -633,7 +682,20 @@ it_pick_audio:
     EPILOGUE
 
 ; int it_pick_video(const char* json, uint64_t len, uint64_t max_h, char* url_out, uint64_t cap)
+; Win64 callers expect rdi/rsi preserved; the SysV-style body clobbers them.
 it_pick_video:
+    push rdi
+    push rsi
+    sub  rsp, 56
+    mov  rax, [rsp + 112]           ; 5th argument (cap)
+    mov  [rsp + 32], rax
+    call it_pick_video_impl
+    add  rsp, 56
+    pop  rsi
+    pop  rdi
+    ret
+
+it_pick_video_impl:
     PROLOGUE
     mov [resp_buf], rcx
     mov [resp_len], rdx
@@ -660,4 +722,28 @@ it_pick_video:
     EPILOGUE
 .no_video:
     mov eax, -1
+    EPILOGUE
+
+; int64_t it_call(const char* mode, const char* arg1, const char* arg2,
+;                 const char* cookie_file, char* out, uint64_t cap)
+; Win64 ABI -> SysV internal (see src/ffi.inc / innertube.h).
+it_call:
+    push rdi
+    push rsi
+    sub  rsp, 56
+    call it_call_win64
+    add  rsp, 56
+    pop  rsi
+    pop  rdi
+    ret
+
+it_call_win64:
+    PROLOGUE
+    mov rdi, rcx
+    mov rsi, rdx
+    mov rdx, r8
+    mov rcx, r9
+    mov r8, [rbp + 128]         ; 5th argument (out), past the wrapper frame
+    mov r9, [rbp + 136]         ; 6th argument (cap)
+    call it_call_sysv
     EPILOGUE

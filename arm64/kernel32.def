@@ -1,0 +1,24 @@
+; kernel32.def - KERNEL32 imports used by win32_runtime.s + http_winhttp.s
+; Generate the import lib with e.g.:
+;   llvm-dlltool -m arm64 -d kernel32.def -l kernel32.lib
+; WinHTTP is NOT imported: winhttp.dll is loaded at runtime via
+; LoadLibraryA/GetProcAddress, keeping the exe/DLL KERNEL32-only.
+LIBRARY kernel32.dll
+EXPORTS
+    SetConsoleOutputCP
+    GetStdHandle
+    GetProcessHeap
+    GetCommandLineA
+    ExitProcess
+    HeapAlloc
+    HeapReAlloc
+    HeapFree
+    WriteFile
+    ReadFile
+    CreateFileA
+    CloseHandle
+    SetFilePointerEx
+    GetSystemTimeAsFileTime
+    LoadLibraryA
+    GetProcAddress
+    GetLastError

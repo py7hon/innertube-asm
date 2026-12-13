@@ -72,6 +72,20 @@ def main():
           ["https://example.com/original\nhttps://example.com/original"],
           stdin_data="id1\nid2\n")
 
+    check("selftest sha1", [exe, "--selftest"], 0,
+          ["sha1(abc)=a9993e364706816aba3e25717850c26c9cd0d89d",
+           "sha1()=da39a3ee5e6b4b0d3255bfef95601890afd80709"])
+    check("--video before digit-leading id", [exe, "--video", "9bZkp7q19fQ", "--file", "tests/fixture.json"], 0,
+          ["height=720"])
+    check("dash-leading id after --", [exe, "--file", "tests/fixture.json", "--url-only", "--", "-abcdefghij"], 0,
+          ["https://example.com/original"])
+    check("batch reports failure", [exe, "--batch", "--url-only", "--file", "tests/refused.json"], 3,
+          stdin_data="id1\nid2\n")
+    check("batch bad id keeps line", [exe, "--batch", "--url-only", "--file", "tests/fixture.json"], 2,
+          ["\n\nhttps://example.com/original"], stdin_data="bad!\nbad!\nid2\n")
+    check("oversized input", [exe, "--no-cache", "--search", "\x01" * 3000], 2,
+          exp_stderr=["input too long"])
+
     dll_path = os.path.join(os.path.dirname(exe), "innertube.dll")
     if os.name == "nt" and os.path.exists(dll_path):
         test_dll(dll_path)

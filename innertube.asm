@@ -1,4 +1,5 @@
-; innertube.asm - x86-64 NASM InnerTube CLI (Linux, System V AMD64 ABI).
+; innertube.asm - YouTube Music InnerTube client, hand-written x86-64 assembly
+; (GPL-3.0). Linux, NASM syntax, System V AMD64 ABI.
 ;
 ; Build: nasm -f elf64 innertube.asm -o innertube.o
 ;        gcc innertube.o -o innertube-asm -l:libcurl.so.4
@@ -7,12 +8,17 @@ default rel
 bits 64
 
 extern printf, fprintf, fwrite, puts, strlen, strcmp, strcpy, strcat, memcpy
+extern vsnprintf, vprintf, vfprintf
 extern malloc, realloc, free, fopen, fclose, fseek, ftell, rewind, fread, fgets
 extern time
 extern stdout, stderr, stdin
 extern curl_easy_init, curl_easy_setopt, curl_easy_perform, curl_easy_cleanup
 extern curl_slist_append, curl_slist_free_all, curl_easy_getinfo
 extern curl_easy_strerror
+
+%define BODY_CAP    16384
+%define HDR_CAP     8192
+%define E_TOO_LONG  -2
 
 %define MODE_AUDIO 0
 %define MODE_AAC   1
@@ -204,6 +210,8 @@ section .data
     msg_no_video db "no H.264 video in player response", 10, 0
     msg_no_hls   db "no HLS manifest in player response", 10, 0
     msg_no_hls_audio db "no AAC audio (234) in the HLS manifest", 10, 0
+    msg_too_long db "input too long", 10, 0
+    opt_endopts  db "--", 0
     msg_bad_id   db "invalid id (allowed: A-Za-z0-9_-)", 10, 0
     msg_no_file  db "cannot read file", 10, 0
     usage_text db "usage: innertube-asm <videoId> [--aac|--opus|--ios|--hls|--video <height>] [--visitor <data>] [--url-only] [--no-cache]", 10
@@ -238,8 +246,11 @@ section .bss
     http_status resq 1
     field_found resq 1
 
-    body_buf    resb 16384
+    body_buf    resb BODY_CAP
     body_len    resq 1
+    too_long    resq 1
+    end_opts    resq 1
+    batch_rc    resq 1
 
     hdr_bufs    resb 16 * 8192
     hdr_ptrs    resq 17
@@ -276,6 +287,7 @@ global main
 %include "src/api.inc"
 %include "src/sha1.inc"
 %include "src/ytm.inc"
+%include "src/ffi.inc"
 
 main:
     PROLOGUE
@@ -290,13 +302,22 @@ main:
     mov qword [url_only], 0
     mov qword [batch_mode], 0
     mov qword [no_cache], 0
+    mov qword [end_opts], 0
+    mov qword [batch_rc], 0
 
     mov r14, 1
 .arg_loop:
     cmp r14, r12
     jae .args_done
     mov r15, [r13 + r14*8]
+    cmp qword [end_opts], 0
+    jne .positional
 
+    mov rdi, r15
+    lea rsi, [opt_endopts]
+    call strcmp wrt ..plt
+    test eax, eax
+    jz .set_endopts
     mov rdi, r15
     lea rsi, [opt_help]
     call strcmp wrt ..plt
@@ -368,7 +389,12 @@ main:
     jnz .ytm_opt
     cmp byte [r15], '-'
     je .usage2
+.positional:
     mov [id_ptr], r15
+    inc r14
+    jmp .arg_loop
+.set_endopts:
+    mov qword [end_opts], 1
     inc r14
     jmp .arg_loop
 
@@ -462,10 +488,22 @@ main:
     cmp r14, r12
     jae .arg_loop
     mov rax, [r13 + r14*8]
-    cmp byte [rax], '0'
+    xor ecx, ecx                ; a height is 1-5 digits and nothing else
+.video_digits:
+    mov dl, [rax + rcx]
+    test dl, dl
+    jz .video_digits_end
+    cmp dl, '0'
     jb .arg_loop
-    cmp byte [rax], '9'
+    cmp dl, '9'
     ja .arg_loop
+    inc ecx
+    cmp ecx, 5
+    ja .arg_loop
+    jmp .video_digits
+.video_digits_end:
+    test ecx, ecx
+    jz .arg_loop
     mov rdi, rax
     lea rsi, [rax + 32]
     call parse_u64_at
@@ -680,27 +718,36 @@ main:
     mov rdx, [resp_len]
     mov rcx, [rel stdout wrt ..gotpc]
     mov rcx, [rcx]
-    call fwrite wrt ..plt
+    call it_fwrite
     lea rdi, [empty_str]
-    call puts wrt ..plt
+    call it_puts
     xor eax, eax
 .done_one:
     cmp qword [batch_mode], 0
-    jne .batch_loop
-    jmp .exit
+    je .exit
+    test eax, eax
+    jnz .fail_one
+    jmp .batch_loop
 .fail_one:
     cmp qword [batch_mode], 0
-    jne .batch_loop
-    jmp .exit
+    je .exit
+    mov [batch_rc], rax
+.batch_failed:
+    cmp qword [url_only], 0     ; blank line keeps output aligned with input
+    je .batch_loop
+    lea rdi, [empty_str]
+    call it_puts
+    jmp .batch_loop
 .batch_bad_id:
     mov rdi, [rel stderr wrt ..gotpc]
     mov rdi, [rdi]
     lea rsi, [msg_bad_id]
     xor eax, eax
-    call fprintf wrt ..plt
-    jmp .batch_loop
+    call it_fprintf
+    mov qword [batch_rc], 2
+    jmp .batch_failed
 .batch_done:
-    xor eax, eax
+    mov rax, [batch_rc]
     jmp .exit
 
 .no_audio:
@@ -708,7 +755,7 @@ main:
     mov rdi, [rdi]
     lea rsi, [msg_no_audio]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     jmp .fail_one
 .no_video:
@@ -716,7 +763,7 @@ main:
     mov rdi, [rdi]
     lea rsi, [msg_no_video]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     jmp .fail_one
 .bad_id:
@@ -724,7 +771,7 @@ main:
     mov rdi, [rdi]
     lea rsi, [msg_bad_id]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     jmp .exit
 .no_file:
@@ -732,12 +779,12 @@ main:
     mov rdi, [rdi]
     lea rsi, [msg_no_file]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     jmp .exit
 .usage0:
     lea rdi, [usage_text]
-    call puts wrt ..plt
+    call it_puts
     xor eax, eax
     jmp .exit
 .usage2:
@@ -745,7 +792,7 @@ main:
     mov rdi, [rdi]
     lea rsi, [usage_text]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
 .exit:
     EPILOGUE

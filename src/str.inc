@@ -182,7 +182,8 @@ extract_string_field:
     cmp byte [r15], ' '
     je .skip_ws1
     cmp byte [r15], '"'
-    je .skip_ws1
+    jne .value_ready
+    inc r15                     ; opening quote only, so "" stays empty
     jmp .value_ready
 .skip_ws1:
     inc r15
@@ -382,6 +383,9 @@ append_body:
     mov r12, rdi
     call strlen wrt ..plt
     mov r13, rax
+    add rax, [body_len]
+    cmp rax, BODY_CAP           ; keep room for the NUL
+    jae .full
     lea rdi, [body_buf]
     add rdi, [body_len]
     mov rsi, r12
@@ -391,6 +395,9 @@ append_body:
     lea rax, [body_buf]
     add rax, [body_len]
     mov byte [rax], 0
+    EPILOGUE
+.full:
+    mov qword [too_long], 1
     EPILOGUE
 
 ; append_body_escaped(rdi=cstr) - JSON string escaping: quote, backslash,
@@ -402,6 +409,8 @@ append_body_escaped:
     mov al, [r12]
     test al, al
     jz .done
+    cmp qword [body_len], BODY_CAP - 8   ; longest escape is 6 bytes
+    jae .full
     cmp al, '"'
     je .esc
     cmp al, '\'
@@ -463,6 +472,8 @@ append_body_escaped:
     inc qword [body_len]
     inc r12
     jmp .loop
+.full:
+    mov qword [too_long], 1
 .done:
     lea rax, [body_buf]
     add rax, [body_len]
@@ -484,6 +495,14 @@ set_header:
     call strcpy wrt ..plt
     test r14, r14
     jz .store
+    mov rdi, r13
+    call strlen wrt ..plt
+    mov r13, rax                ; prefix length
+    mov rdi, r14
+    call strlen wrt ..plt
+    add rax, r13
+    cmp rax, HDR_CAP
+    jae .full
     mov rdi, rbx
     mov rsi, r14
     call strcat wrt ..plt
@@ -491,6 +510,9 @@ set_header:
     lea rax, [hdr_ptrs]
     mov [rax + r12*8], rbx
     EPILOGUE
+.full:
+    mov qword [too_long], 1
+    jmp .store
 
 ; term_headers(rdi=count)
 term_headers:

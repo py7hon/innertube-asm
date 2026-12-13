@@ -308,7 +308,7 @@ do_hls:
     mov rsi, r14
     lea rdx, [seg_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     add r14, r15
     xor r15, r15
     inc qword [rbp-56]
@@ -328,7 +328,7 @@ do_hls:
     mov rsi, [rbp-56]
     mov rdx, r14
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     cmp qword [rbp-56], 0
     je .no_audio
     xor eax, eax
@@ -338,7 +338,7 @@ do_hls:
     mov rdi, [rdi]
     lea rsi, [msg_no_hls]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     EPILOGUE
 .no_audio:
@@ -346,7 +346,7 @@ do_hls:
     mov rdi, [rdi]
     lea rsi, [msg_no_hls_audio]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     EPILOGUE
 .curl_err:
@@ -357,7 +357,7 @@ do_hls:
     mov rdi, [rdi]
     lea rsi, [fmt_curl_err]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 4
     EPILOGUE
 .http_err:
@@ -366,6 +366,6 @@ do_hls:
     lea rsi, [fmt_http_err]
     mov rdx, [http_status]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 4
     EPILOGUE

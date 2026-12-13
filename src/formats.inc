@@ -369,7 +369,7 @@ print_audio:
     cmp qword [url_only], 0
     je .full
     lea rdi, [url_buf]
-    call puts wrt ..plt
+    call it_puts
     EPILOGUE
 .full:
     mov rdi, r12
@@ -393,7 +393,7 @@ print_audio:
     mov rcx, r14
     mov r8, r15
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     mov rdi, r12
     call obj_range
     lea rdx, [k_loudness]
@@ -405,12 +405,12 @@ print_audio:
     lea rdi, [fmt_loud]
     lea rsi, [str_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
 .url:
     lea rdi, [fmt_url]
     lea rsi, [url_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     EPILOGUE
 
 ; extract_range_value(rdi=obj index, rsi=range key, rdx=value key) -> rax
@@ -511,7 +511,7 @@ print_video:
     cmp qword [url_only], 0
     je .full
     lea rdi, [url_buf]
-    call puts wrt ..plt
+    call it_puts
     EPILOGUE
 .full:
     mov rdi, r12
@@ -546,9 +546,9 @@ print_video:
     mov r8, [rbp-48]
     mov r9, rax
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     lea rdi, [fmt_url]
     lea rsi, [url_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     EPILOGUE

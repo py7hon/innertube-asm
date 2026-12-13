@@ -1,6 +1,7 @@
 ; player_request: POST /player -> eax curl code
 player_request:
     PROLOGUE
+    mov qword [too_long], 0
     mov qword [body_len], 0
     mov byte [body_buf], 0
     lea rdi, [body_p1]
@@ -64,6 +65,8 @@ player_request:
     call set_header
     mov edi, 6
     call term_headers
+    cmp qword [too_long], 0
+    jne .too_long
 
     lea rdi, [url_player]
     lea rsi, [body_buf]
@@ -71,10 +74,14 @@ player_request:
     lea rcx, [hdr_ptrs]
     call http_request
     EPILOGUE
+.too_long:
+    mov eax, E_TOO_LONG
+    EPILOGUE
 
 ; album_request: POST /next as ANDROID_VR -> eax curl code
 album_request:
     PROLOGUE
+    mov qword [too_long], 0
     mov qword [body_len], 0
     mov byte [body_buf], 0
     lea rdi, [album_p1]
@@ -102,12 +109,17 @@ album_request:
     call set_header
     mov edi, 4
     call term_headers
+    cmp qword [too_long], 0
+    jne .too_long
 
     lea rdi, [url_next]
     lea rsi, [body_buf]
     mov rdx, [body_len]
     lea rcx, [hdr_ptrs]
     call http_request
+    EPILOGUE
+.too_long:
+    mov eax, E_TOO_LONG
     EPILOGUE
 
 ; check_playability -> eax 0 if OK (or absent), 3 if refused
@@ -157,11 +169,13 @@ print_refused:
     lea rdx, [status_buf]
     lea rcx, [reason_buf]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     EPILOGUE
 
 
-; Local cache for visitorData (.innertube-visitor) and clientVersion (.innertube-version).
+; Visitor/version cache: visitorData in .innertube-visitor and the WEB_REMIX
+; client version in .innertube-version (working directory; cached
+; both), so later runs skip the music.youtube.com fetch. --no-cache disables.
 ; load_cache_file(rdi=path, rsi=out buf, rdx=cap) -> eax 0 ok / 1 none
 load_cache_file:
     PROLOGUE
@@ -229,7 +243,7 @@ save_cache_file:
     mov rdi, r12
     mov esi, 1
     mov rcx, r13
-    call fwrite wrt ..plt
+    call it_fwrite
     mov rdi, r13
     call fclose wrt ..plt
 .done:
@@ -341,6 +355,8 @@ valid_id:
 ; report_http(rdi=curl code) -> eax exit code (0 if ok, else prints + 4)
 report_http:
     PROLOGUE
+    cmp edi, E_TOO_LONG
+    je .too_long
     test edi, edi
     jnz .curl_err
     cmp qword [http_status], 200
@@ -354,7 +370,7 @@ report_http:
     mov rdi, [rdi]
     lea rsi, [fmt_curl_err]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 4
     EPILOGUE
 .http_err:
@@ -363,6 +379,14 @@ report_http:
     lea rsi, [fmt_http_err]
     mov rdx, [http_status]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 4
+    EPILOGUE
+.too_long:
+    mov rdi, [rel stderr wrt ..gotpc]
+    mov rdi, [rdi]
+    lea rsi, [msg_too_long]
+    xor eax, eax
+    call it_fprintf
+    mov eax, 2
     EPILOGUE

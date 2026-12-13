@@ -1,4 +1,6 @@
-; ytm.inc - WEB_REMIX API endpoints, SAPISIDHASH auth, and generic renderer scanner.
+; ytm.inc - WEB_REMIX InnerTube API in NASM: calls to music.youtube.com,
+; anonymous or signed in via --cookie-file (SAPISIDHASH).
+; Parsed output is a generic renderer scan: id <TAB> title <TAB> subtitle.
 
 %define YM_RAW      1
 %define YM_FILTER   2
@@ -180,7 +182,7 @@ section .data
     y_fallback_ver db "1.20261006.10.00", 0
     k_client_ver db '"INNERTUBE_CLIENT_VERSION":', 0
 
-    ; context body pieces
+    ; context body pieces (tz fixed)
     yc_p1 db '{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"', 0
     yc_p2 db '","platform":"DESKTOP","originalUrl":"https://music.youtube.com","visitorData":"', 0
     yc_p3 db '","hl":"en","gl":"US","timeZone":"Asia/Jakarta","utcOffsetMinutes":420},"request":{"useSsl":true},"user":{"lockedSafetyMode":false}}', 0
@@ -226,7 +228,7 @@ section .data
     yh_authuser db "X-Goog-AuthUser: 0", 0
     y_cookie_pre db "Cookie:", 0
 
-    ; SAPISID authorization schemes
+    ; SAPISID schemes
     ys_scheme1 db "SAPISIDHASH", 0
     ys_cookie1 db "SAPISID", 0
     ys_scheme2 db "SAPISID1PHASH", 0
@@ -406,7 +408,7 @@ ytm_apply_special:
     mov rdi, [rdi]
     lea rsi, [y_msg_filter]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     EPILOGUE
 
@@ -751,6 +753,7 @@ ensure_web:
 ; append_context: reset body, write context object (body left open).
 append_context:
     PROLOGUE
+    mov qword [too_long], 0
     mov qword [body_len], 0
     mov byte [body_buf], 0
     lea rdi, [yc_p1]
@@ -858,6 +861,8 @@ ytm_call:
 .term:
     mov rdi, r13
     call term_headers
+    cmp qword [too_long], 0
+    jne .too_long
     lea rdi, [ytm_url_buf]
     lea rsi, [body_buf]
     mov rdx, [body_len]
@@ -884,12 +889,20 @@ ytm_call:
     lea rsi, [y_msg_api_err]
     lea rdx, [ytm_tmp_buf]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
 .fail:
     mov eax, 4
     EPILOGUE
 .ok:
     xor eax, eax
+    EPILOGUE
+.too_long:
+    mov rdi, [rel stderr wrt ..gotpc]
+    mov rdi, [rdi]
+    lea rsi, [msg_too_long]
+    xor eax, eax
+    call it_fprintf
+    mov eax, 2
     EPILOGUE
 
 ; read_json_string(rdi=ptr at opening quote, rsi=end, rdx=out, rcx=cap)
@@ -1345,7 +1358,7 @@ print_items:
     lea rdx, [ytm_title_buf]
     lea rcx, [ytm_sub_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     inc r15
     jmp .loop
 .shelf:
@@ -1370,7 +1383,7 @@ print_items:
     lea rdi, [y_fmt_shelf]
     lea rsi, [ytm_title_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     jmp .loop
 .done:
     ; continuation token, if any
@@ -1394,7 +1407,7 @@ print_items:
     lea rdi, [y_fmt_cont]
     lea rsi, [ytm_cont_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
 .ret:
     EPILOGUE
 
@@ -1406,9 +1419,9 @@ print_raw_resp:
     mov rdx, [resp_len]
     mov rcx, [rel stdout wrt ..gotpc]
     mov rcx, [rcx]
-    call fwrite wrt ..plt
+    call it_fwrite
     lea rdi, [empty_str]
-    call puts wrt ..plt
+    call it_puts
     EPILOGUE
 
 ; print_status: write modes - status field or OK
@@ -1426,11 +1439,11 @@ print_status:
     lea rdi, [y_fmt_status]
     lea rsi, [ytm_tmp_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     EPILOGUE
 .ok_only:
     lea rdi, [s_ok]
-    call puts wrt ..plt
+    call it_puts
     EPILOGUE
 
 ; browse_call(rdi=browseId, rsi=params or 0) -> eax
@@ -1480,7 +1493,7 @@ ytm_run:
     mov rdi, [rdi]
     lea rsi, [y_msg_auth]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     EPILOGUE
 .cookie_maybe:
@@ -1493,6 +1506,21 @@ ytm_run:
     test eax, eax
     jnz .cookie_bad
 .web:
+    mov rax, [ytm_mode]
+    cmp rax, YM_PLAYLIST
+    je .check_len
+    cmp rax, YM_RADIO
+    je .check_len
+    cmp rax, YM_CREDITS
+    je .check_len
+    cmp rax, YM_CONT            ; endpoint name goes into ytm_url_buf
+    jne .len_ok
+.check_len:
+    mov rdi, [ytm_arg1]
+    call strlen wrt ..plt
+    cmp rax, 400
+    ja .arg_too_long
+.len_ok:
     call ensure_web
     mov rax, [ytm_mode]
     cmp rax, YM_SEARCH
@@ -1556,12 +1584,21 @@ ytm_run:
     mov eax, 2
     EPILOGUE
 
+.arg_too_long:
+    mov rdi, [rel stderr wrt ..gotpc]
+    mov rdi, [rdi]
+    lea rsi, [msg_too_long]
+    xor eax, eax
+    call it_fprintf
+    mov eax, 2
+    EPILOGUE
+
 .cookie_bad:
     mov rdi, [rel stderr wrt ..gotpc]
     mov rdi, [rdi]
     lea rsi, [y_msg_cookie]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     EPILOGUE
 
@@ -1574,7 +1611,7 @@ ytm_run:
     lea rsi, [y_abc]
     lea rdx, [ytm_sha_hex]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     lea rdi, [empty_str]
     xor esi, esi
     lea rdx, [ytm_sha_hex]
@@ -1583,7 +1620,7 @@ ytm_run:
     lea rsi, [empty_str]
     lea rdx, [ytm_sha_hex]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     xor eax, eax
     EPILOGUE
 
@@ -1698,7 +1735,7 @@ ytm_run:
     EPILOGUE
 
 .m_playlist:
-    ; prepend VL unless MPSP or already VL
+    ; VL<id> unless MPSP show or already VL
     mov r12, [ytm_arg1]
     mov rdi, r12
     lea rsi, [r12 + 64]
@@ -1781,7 +1818,7 @@ ytm_run:
     mov rdi, [rdi]
     lea rsi, [y_msg_no_related]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     EPILOGUE
 .related_go:
@@ -1818,7 +1855,7 @@ ytm_run:
     mov rdi, [rdi]
     lea rsi, [y_msg_no_lyrics]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     EPILOGUE
 .lyrics_go:
@@ -1903,7 +1940,7 @@ ytm_run:
     mov rdi, [rdi]
     lea rsi, [y_msg_library]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 2
     EPILOGUE
 .lib_playlists:
@@ -2048,7 +2085,7 @@ ytm_run:
     cmp rax, 0
     jle .create_status
     lea rdi, [ytm_id_buf]
-    call puts wrt ..plt
+    call it_puts
     xor eax, eax
     EPILOGUE
 .create_status:
@@ -2147,7 +2184,7 @@ print_lyrics:
     lea rdi, [fmt_str_nl]
     lea rsi, [ytm_tmp_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     jmp .loop
 .done:
     xor eax, eax
@@ -2157,7 +2194,7 @@ print_lyrics:
     mov rdi, [rdi]
     lea rsi, [y_msg_no_lyrics]
     xor eax, eax
-    call fprintf wrt ..plt
+    call it_fprintf
     mov eax, 3
     EPILOGUE
 
@@ -2223,7 +2260,7 @@ print_credits:
     lea rsi, [ytm_title_buf]
     lea rdx, [ytm_sub_buf]
     xor eax, eax
-    call printf wrt ..plt
+    call it_printf
     jmp .loop
 .done:
     xor eax, eax
@@ -2248,7 +2285,7 @@ print_account:
     test rax, rax
     jz .items
     lea rdi, [ytm_title_buf]
-    call puts wrt ..plt
+    call it_puts
     mov rdi, [resp_buf]
     mov rsi, rdi
     add rsi, [resp_len]
@@ -2265,7 +2302,7 @@ print_account:
     test rax, rax
     jz .done
     lea rdi, [ytm_tmp_buf]
-    call puts wrt ..plt
+    call it_puts
 .done:
     xor eax, eax
     EPILOGUE
