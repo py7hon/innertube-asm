@@ -1,0 +1,11 @@
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+innertube-asm
+innertube-win.asm
+.innertube-visitor
+.innertube-version
+__pycache__/
